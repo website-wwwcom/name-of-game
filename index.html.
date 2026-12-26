@@ -1,0 +1,336 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>OCEAN RUSH</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#061b35;font-family:Arial,sans-serif;touch-action:none}
+canvas{display:block}
+#hud{position:fixed;top:15px;left:0;width:100%;display:flex;justify-content:space-around;color:white;font-weight:bold;text-shadow:0 2px 5px #000;pointer-events:none}
+.stat{background:#061b35aa;padding:10px 14px;border-radius:12px;text-align:center}
+.stat small{display:block;font-size:10px;color:#aeeaff}
+#message{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#00152aaa;color:white;text-align:center}
+.panel{background:#082b48eF;padding:28px;border-radius:20px;width:85%;max-width:340px}
+h1{color:#50e5ff;font-size:32px;margin:0 0 10px}
+button{border:0;border-radius:12px;background:#00c8ef;color:#002338;font-size:18px;font-weight:bold;padding:14px 28px;margin-top:15px}
+#help{position:fixed;bottom:12px;width:100%;text-align:center;color:white;font-size:12px;text-shadow:0 2px 5px #000;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="hud">
+ <div class="stat"><small>DISTANCE</small><span id="distance">0.00 KM</span></div>
+ <div class="stat"><small>COINS</small><span id="coins">0</span></div>
+ <div class="stat"><small>SPEED</small><span id="speed">40</span></div>
+</div>
+<div id="message">
+ <div class="panel">
+  <h1>OCEAN RUSH</h1>
+  <p>🚤 Survive the ocean!</p>
+  <p>Swipe left/right to change lanes.<br>Swipe up to jump.<br>Swipe down to dive.</p>
+  <button id="start">START GAME</button>
+ </div>
+</div>
+<div id="help">⬅️ Swipe to change lane ➡️ &nbsp; ⬆️ Jump &nbsp; ⬇️ Dive</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x76c9ed);
+scene.fog = new THREE.Fog(0x76c9ed,35,145);
+
+const camera = new THREE.PerspectiveCamera(65,innerWidth/innerHeight,0.1,250);
+camera.position.set(0,5,10);
+camera.lookAt(0,1,-10);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xbdeaff,0x28445b,2));
+const sun = new THREE.DirectionalLight(0xffffff,2.2);
+sun.position.set(-8,15,8);
+sun.castShadow=true;
+scene.add(sun);
+
+const waterMat = new THREE.MeshStandardMaterial({
+ color:0x087cae,roughness:0.35,metalness:0.15
+});
+const water = new THREE.Mesh(new THREE.PlaneGeometry(18,220,30,100),waterMat);
+water.rotation.x=-Math.PI/2;
+water.position.z=-65;
+water.receiveShadow=true;
+scene.add(water);
+
+const laneX=[-2.4,0,2.4];
+let lane=1, distance=0, coinCount=0, speed=40;
+let running=false, last=0, elapsed=0;
+let jump=0,dive=0;
+let obstacles=[],coinObjects=[],scenery=[];
+let spawnTimer=0,coinTimer=0;
+
+const boat=new THREE.Group();
+scene.add(boat);
+
+function material(color,roughness=0.7){
+ return new THREE.MeshStandardMaterial({color,roughness});
+}
+const red=material(0xd92d24);
+const dark=material(0x182a38);
+const white=material(0xffffff);
+const glass=material(0x75d8ef,0.2);
+const wood=material(0x89502b);
+const green=material(0x367b39);
+const grey=material(0x777f89);
+
+function box(parent,w,h,d,mat,x,y,z){
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+ m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;
+ parent.add(m);return m;
+}
+function sphere(parent,x,y,z,sx,sy,sz,mat){
+ const m=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),mat);
+ m.position.set(x,y,z);m.scale.set(sx,sy,sz);
+ m.castShadow=true;parent.add(m);return m;
+}
+
+// Boat body
+const hull=new THREE.Mesh(new THREE.ConeGeometry(1.05,3.7,4),red);
+hull.rotation.x=-Math.PI/2;
+hull.position.set(0,0.65,0);
+hull.scale.set(1,0.65,1);
+hull.castShadow=true;
+boat.add(hull);
+
+box(boat,1.35,0.65,1.35,red,0,1.05,0.25);
+box(boat,0.95,0.65,0.75,white,0,1.45,0.1);
+box(boat,0.72,0.42,0.12,glass,0,1.55,-0.32);
+box(boat,0.18,0.8,0.18,dark,0,1.65,0.75);
+boat.position.set(0,0,3);
+
+// Mountains on both sides
+function makeMountain(side,z){
+ const group=new THREE.Group();
+ const height=8+Math.random()*12;
+ const width=5+Math.random()*5;
+ const geo=new THREE.ConeGeometry(width,height,5);
+ const mesh=new THREE.Mesh(geo,material(Math.random()>0.5?0x526d72:0x667b78));
+ mesh.position.set(side*(7+width*0.35),height/2-1,z);
+ mesh.castShadow=true;
+ group.add(mesh);
+ scene.add(group);
+ scenery.push(group);
+}
+for(let i=0;i<18;i++){
+ makeMountain(-1,-i*12-8);
+ makeMountain(1,-i*12-8);
+}
+
+// Small moving wave lines
+const waveMat=new THREE.MeshBasicMaterial({color:0x78d9ec,transparent:true,opacity:0.35});
+for(let i=0;i<45;i++){
+ const line=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.025,0.08),waveMat);
+ line.position.set((Math.random()-.5)*12,0.025,-Math.random()*150);
+ scene.add(line);scenery.push(line);
+}
+
+function makeShark(){
+ const g=new THREE.Group();
+ sphere(g,0,0.55,0,0.65,0.35,1.35,grey);
+ const fin=new THREE.Mesh(new THREE.ConeGeometry(0.35,0.8,3),grey);
+ fin.position.set(0,1.0,-0.05);g.add(fin);
+ const tail=new THREE.Mesh(new THREE.ConeGeometry(0.3,0.8,3),grey);
+ tail.position.set(0,0.6,1.35);tail.rotation.x=Math.PI;g.add(tail);
+ sphere(g,-0.48,0.62,-0.6,0.07,0.07,0.07,white);
+ sphere(g,0.48,0.62,-0.6,0.07,0.07,0.07,white);
+ return g;
+}
+function makeCroc(){
+ const g=new THREE.Group();
+ sphere(g,0,0.45,0,0.5,0.35,1.35,green);
+ sphere(g,0,0.45,-1.15,0.38,0.23,1.0,green);
+ sphere(g,0,0.4,1.5,0.16,0.2,0.85,green);
+ sphere(g,-0.32,0.7,-0.45,0.12,0.13,0.12,white);
+ sphere(g,0.32,0.7,-0.45,0.12,0.13,0.12,white);
+ return g;
+}
+function makeLog(){
+ const g=new THREE.Group();
+ const m=new THREE.Mesh(new THREE.CylinderGeometry(0.32,0.32,2.3,12),wood);
+ m.rotation.z=Math.PI/2;m.rotation.x=Math.PI/2;
+ m.position.y=0.35;g.add(m);return g;
+}
+function makeRock(){
+ const g=new THREE.Group();
+ const m=new THREE.Mesh(new THREE.DodecahedronGeometry(0.75,1),grey);
+ m.position.y=0.55;m.scale.set(1,0.8,1.2);m.castShadow=true;g.add(m);
+ return g;
+}
+const obstacleTypes=[
+ {name:'shark',make:makeShark},
+ {name:'crocodile',make:makeCroc},
+ {name:'wood',make:makeLog},
+ {name:'rock',make:makeRock}
+];
+
+function spawnObstacle(){
+ const type=obstacleTypes[Math.floor(Math.random()*obstacleTypes.length)];
+ const obj=type.make();
+ const laneIndex=Math.floor(Math.random()*3);
+ obj.position.set(laneX[laneIndex],0,-100);
+ obj.userData={lane:laneIndex,type:type.name};
+ scene.add(obj);obstacles.push(obj);
+}
+function spawnCoin(){
+ const laneIndex=Math.floor(Math.random()*3);
+ const coin=new THREE.Mesh(
+  new THREE.TorusGeometry(0.35,0.11,10,20),
+  new THREE.MeshStandardMaterial({color:0xffd43b,metalness:0.7,roughness:0.25})
+ );
+ coin.position.set(laneX[laneIndex],1.2,-100);
+ coin.userData={lane:laneIndex};
+ scene.add(coin);coinObjects.push(coin);
+}
+
+function clearObjects(arr){
+ for(const o of arr)scene.remove(o);
+ arr.length=0;
+}
+function reset(){
+ clearObjects(obstacles);clearObjects(coinObjects);
+ lane=1;distance=0;coinCount=0;speed=40;
+ jump=0;dive=0;elapsed=0;spawnTimer=0;coinTimer=0;
+ boat.position.set(0,0,3);
+ updateHUD();
+}
+function updateHUD(){
+ document.getElementById('distance').textContent=distance.toFixed(2)+' KM';
+ document.getElementById('coins').textContent=coinCount;
+ document.getElementById('speed').textContent=Math.round(speed);
+}
+
+function endGame(){
+ running=false;
+ document.querySelector('.panel').innerHTML=
+ `<h1>GAME OVER</h1>
+ <p>Distance: ${distance.toFixed(2)} KM</p>
+ <p>🪙 Coins: ${coinCount}</p>
+ <button id="restart">PLAY AGAIN</button>`;
+ document.getElementById('message').style.display='flex';
+ document.getElementById('restart').onclick=startGame;
+}
+
+function moveLane(direction){
+ if(!running)return;
+ lane=Math.max(0,Math.min(2,lane+direction));
+}
+function jumpBoat(){if(running&&jump<=0&&dive<=0)jump=0.75;}
+function diveBoat(){if(running&&jump<=0&&dive<=0)dive=0.65;}
+
+function startGame(){
+ reset();
+ document.getElementById('message').style.display='none';
+ running=true;last=performance.now();
+ requestAnimationFrame(animate);
+}
+
+document.getElementById('start').onclick=startGame;
+
+// Keyboard controls
+addEventListener('keydown',e=>{
+ if(e.key==='ArrowLeft'||e.key==='a')moveLane(-1);
+ if(e.key==='ArrowRight'||e.key==='d')moveLane(1);
+ if(e.key==='ArrowUp'||e.key==='w')jumpBoat();
+ if(e.key==='ArrowDown'||e.key==='s')diveBoat();
+});
+
+// iPhone swipe controls
+let startX=0,startY=0;
+renderer.domElement.addEventListener('touchstart',e=>{
+ const t=e.changedTouches[0];startX=t.clientX;startY=t.clientY;
+},{passive:true});
+renderer.domElement.addEventListener('touchend',e=>{
+ const t=e.changedTouches[0];
+ const dx=t.clientX-startX,dy=t.clientY-startY;
+ if(Math.max(Math.abs(dx),Math.abs(dy))<25)return;
+ if(Math.abs(dx)>Math.abs(dy))moveLane(dx>0?1:-1);
+ else if(dy<0)jumpBoat();
+ else diveBoat();
+},{passive:true});
+
+function animate(now){
+ if(!running)return;
+ requestAnimationFrame(animate);
+ const dt=Math.min((now-last)/1000,0.04);
+ last=now;elapsed+=dt;
+
+ distance+=speed*dt/3600;
+ speed=Math.min(40+Math.floor(distance/0.5)*8,120);
+
+ // Boat movement is restricted to exactly three lanes
+ boat.position.x=THREE.MathUtils.damp(boat.position.x,laneX[lane],9,dt);
+ if(jump>0){jump=Math.max(0,jump-dt);boat.position.y=Math.sin((0.75-jump)/0.75*Math.PI)*1.8;}
+ else if(dive>0){dive=Math.max(0,dive-dt);boat.position.y=-Math.sin((0.65-dive)/0.65*Math.PI)*0.65;}
+ else boat.position.y=0;
+
+ boat.rotation.z=THREE.MathUtils.damp(boat.rotation.z,(laneX[lane]-boat.position.x)*-0.1,5,dt);
+
+ camera.position.x=THREE.MathUtils.damp(camera.position.x,boat.position.x*0.35,3,dt);
+ camera.position.y=5+boat.position.y*0.25;
+ camera.lookAt(boat.position.x*0.25,1,-10);
+
+ water.position.z+=speed*dt*0.45;
+ if(water.position.z>0)water.position.z=-65;
+
+ // Recycle mountain scenery
+ for(const obj of scenery){
+  obj.position.z+=speed*dt*0.55;
+  if(obj.position.z>15)obj.position.z-=210;
+ }
+
+ spawnTimer-=dt;
+ if(spawnTimer<=0){spawnObstacle();spawnTimer=Math.max(0.65,1.5-distance*0.02);}
+ coinTimer-=dt;
+ if(coinTimer<=0){spawnCoin();coinTimer=0.8;}
+
+ for(let i=obstacles.length-1;i>=0;i--){
+  const o=obstacles[i];
+  o.position.z+=speed*dt*0.55;
+  if(o.userData.type==='shark'||o.userData.type==='crocodile')
+   o.rotation.y=Math.sin(elapsed*4+i)*0.08;
+
+  if(o.position.z>1.7&&o.position.z<4.2&&o.userData.lane===lane){
+   const safeJump=jump>0.2&&(o.userData.type==='wood'||o.userData.type==='rock');
+   const safeDive=dive>0.2&&(o.userData.type==='shark'||o.userData.type==='crocodile');
+   if(!safeJump&&!safeDive){endGame();return;}
+  }
+  if(o.position.z>15){scene.remove(o);obstacles.splice(i,1);}
+ }
+
+ for(let i=coinObjects.length-1;i>=0;i--){
+  const c=coinObjects[i];
+  c.position.z+=speed*dt*0.55;c.rotation.y+=dt*3;
+  if(c.position.z>1.5&&c.position.z<4.5&&c.userData.lane===lane){
+   coinCount++;scene.remove(c);coinObjects.splice(i,1);continue;
+  }
+  if(c.position.z>15){scene.remove(c);coinObjects.splice(i,1);}
+ }
+
+ updateHUD();
+ renderer.render(scene,camera);
+}
+renderer.render(scene,camera);
+
+addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
